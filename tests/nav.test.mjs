@@ -12,8 +12,12 @@ const browser = await puppeteer.launch({ executablePath: CHROME, headless: true,
 await browser.newPage();  // keep one tab open so Chrome doesn't shut down between tests
 const results = [];
 
-/** Open the page as a phone would, pretending it's `when` (Irish time). realFeeds = let the live video feeds load. */
-async function open(when, { size = { width: 412, height: 860 }, realFeeds = false } = {}) {
+/**
+ * Open the page as a phone would, pretending it's `when` (Irish time). realFeeds = let the live video feeds load.
+ * heldTimers = the page's long timers (30 s and over: the sign shrinking and going) wait until the test calls
+ * __fire(ms), which runs every held timer due by then. So "after 30 seconds" is exact, not a race.
+ */
+async function open(when, { size = { width: 412, height: 860 }, realFeeds = false, heldTimers = false } = {}) {
   const page = await browser.newPage();
   await page.setViewport({ ...size, isMobile: true, hasTouch: true });
   await page.emulateTimezone('Europe/Dublin');
@@ -21,6 +25,16 @@ async function open(when, { size = { width: 412, height: 860 }, realFeeds = fals
   const blocked = realFeeds ? /churchcamlive|churchservices\.tv|fonts\.g/ : /churchcamlive|churchservices|wowza|fonts\.g/;
   page.on('request', r => blocked.test(r.url()) ? r.abort() : r.continue());
   page.on('pageerror', e => results.push({ name: `JS error at ${when}`, ok: false, detail: e.message }));
+  if (heldTimers) await page.evaluateOnNewDocument(() => {
+    const realSetTimeout = window.setTimeout;
+    window.__held = [];
+    window.setTimeout = (fn, ms = 0, ...a) => {
+      if (ms < 30000) return realSetTimeout(fn, ms, ...a);
+      window.__held.push({ fn, ms, done: false });
+      return -1;
+    };
+    window.__fire = upTo => { for (const t of window.__held) if (!t.done && t.ms <= upTo) { t.done = true; t.fn(); } };
+  });
   await page.evaluateOnNewDocument(() => {
     const realNow = Date.now.bind(Date);
     window.__skip = 0;
@@ -306,6 +320,35 @@ for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its s
   check(`12d Bruff (${name}): sign goes once she taps the picture`, after === false, `still there: ${after}`);
   await p.close();
 }
+// After 30 seconds the sign shrinks to a small "Tap ▶" (still pointing at the button); after 2 minutes it goes
+for (const [name, size] of [['upright', { width: 412, height: 860 }], ['small, on its side', { width: 760, height: 360 }]]) {
+  for (const [who, how, short] of [['Bruff', p => tapWatch(p, 'bruff'), /^Tap ▶︎$/], ['Croom', async p => { await p.click('#others summary'); await p.click('[data-parish="croomparish"]'); }, /^Tap ▶︎ when Mass is on$/]]) {
+    const p = await open(`${MON}T10:05`, { size, heldTimers: true });
+    await how(p);
+    await sleep(100);
+    const look = () => p.evaluate(() => {
+      const s = document.getElementById('tap-sign');
+      if (!s) return null;
+      const r = s.getBoundingClientRect(), t = s.querySelector('p').getBoundingClientRect();
+      return { compact: s.classList.contains('compact'), text: s.querySelector('p').textContent, area: Math.round(t.width * t.height), top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+    });
+    await p.evaluate(() => window.__fire(29999));   // just before half a minute: no change yet
+    const first = await look();
+    await p.evaluate(() => window.__fire(30000));
+    await sleep(50);
+    const later = await look();
+    const play = { x: size.width / 2, y: Math.min(size.width * 9 / 32, size.height - 40), halfW: 45, halfH: 25 };
+    const overlaps = later && !(later.right < play.x - play.halfW || later.left > play.x + play.halfW || later.bottom < play.y - play.halfH || later.top > play.y + play.halfH);
+    check(`12i ${who} (${name}): after 30 seconds the sign shrinks to a short "Tap ▶"`, first && !first.compact && later && later.compact && short.test(later.text) && later.area < first.area / 2, `${JSON.stringify(first)} -> ${JSON.stringify(later)}`);
+    check(`12j ${who} (${name}): ...still fully on screen, not covering the play button`, later && !overlaps && later.top >= 0 && later.bottom <= size.height && later.left >= 0 && later.right <= size.width, JSON.stringify(later));
+    await p.evaluate(() => window.__fire(119999));
+    const stillThere = (await look()) !== null;
+    await p.evaluate(() => window.__fire(120000));
+    check(`12k ${who} (${name}): after 2 minutes it's gone (not before)`, stillThere && (await look()) === null, `there at 1:59: ${stillThere}`);
+    await p.close();
+  }
+}
+
 // The longer sign on the other churches must fit too, including beside the play button on a phone on its side
 for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its side', { width: 860, height: 412 }], ['small, on its side', { width: 760, height: 360 }]]) {
   const p = await open(`${MON}T10:05`, { size });
