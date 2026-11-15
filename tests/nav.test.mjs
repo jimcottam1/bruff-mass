@@ -14,8 +14,8 @@ const results = [];
 
 /**
  * Open the page as a phone would, pretending it's `when` (Irish time). realFeeds = let the live video feeds load.
- * heldTimers = the page's long timers (30 s and over: the sign shrinking and going) wait until the test calls
- * __fire(ms), which runs every held timer due by then. So "after 30 seconds" is exact, not a race.
+ * heldTimers = the page's long timers (10 s and over: the sign shrinking and going) wait until the test calls
+ * __fire(ms), which runs every held timer due by then. So "after 10 seconds" is exact, not a race.
  */
 async function open(when, { size = { width: 412, height: 860 }, realFeeds = false, heldTimers = false } = {}) {
   const page = await browser.newPage();
@@ -29,7 +29,7 @@ async function open(when, { size = { width: 412, height: 860 }, realFeeds = fals
     const realSetTimeout = window.setTimeout;
     window.__held = [];
     window.setTimeout = (fn, ms = 0, ...a) => {
-      if (ms < 30000) return realSetTimeout(fn, ms, ...a);
+      if (ms < 10000) return realSetTimeout(fn, ms, ...a);
       window.__held.push({ fn, ms, done: false });
       return -1;
     };
@@ -320,9 +320,10 @@ for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its s
   check(`12d Bruff (${name}): sign goes once she taps the picture`, after === false, `still there: ${after}`);
   await p.close();
 }
-// After 30 seconds the sign shrinks to a small "Tap ▶" (still pointing at the button); after 2 minutes it goes
-for (const [name, size] of [['upright', { width: 412, height: 860 }], ['small, on its side', { width: 760, height: 360 }]]) {
-  for (const [who, how, short] of [['Bruff', p => tapWatch(p, 'bruff'), /^Tap ▶︎$/], ['Croom', async p => { await p.click('#others summary'); await p.click('[data-parish="croomparish"]'); }, /^Tap ▶︎ when Mass is on$/]]) {
+// After 10 seconds the sign shrinks to just the arrow, right under the play button (between the two columns of
+// Mass times on the picture); after 2 minutes it goes
+for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its side', { width: 860, height: 412 }], ['small, on its side', { width: 760, height: 360 }]]) {
+  for (const [who, how] of [['Bruff', p => tapWatch(p, 'bruff')], ['Croom', async p => { await p.click('#others summary'); await p.click('[data-parish="croomparish"]'); }]]) {
     const p = await open(`${MON}T10:05`, { size, heldTimers: true });
     await how(p);
     await sleep(100);
@@ -330,17 +331,18 @@ for (const [name, size] of [['upright', { width: 412, height: 860 }], ['small, o
       const s = document.getElementById('tap-sign');
       if (!s) return null;
       const r = s.getBoundingClientRect(), t = s.querySelector('p').getBoundingClientRect();
-      return { compact: s.classList.contains('compact'), text: s.querySelector('p').textContent, area: Math.round(t.width * t.height), top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+      return { compact: s.classList.contains('compact'), textShown: t.width > 0, width: Math.round(r.width), top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) };
     });
-    await p.evaluate(() => window.__fire(29999));   // just before half a minute: no change yet
+    await p.evaluate(() => window.__fire(9999));   // just before 10 seconds: the full sign
     const first = await look();
-    await p.evaluate(() => window.__fire(30000));
+    await p.evaluate(() => window.__fire(10000));
     await sleep(50);
     const later = await look();
     const play = { x: size.width / 2, y: Math.min(size.width * 9 / 32, size.height - 40), halfW: 45, halfH: 25 };
-    const overlaps = later && !(later.right < play.x - play.halfW || later.left > play.x + play.halfW || later.bottom < play.y - play.halfH || later.top > play.y + play.halfH);
-    check(`12i ${who} (${name}): after 30 seconds the sign shrinks to a short "Tap ▶"`, first && !first.compact && later && later.compact && short.test(later.text) && later.area < first.area / 2, `${JSON.stringify(first)} -> ${JSON.stringify(later)}`);
-    check(`12j ${who} (${name}): ...still fully on screen, not covering the play button`, later && !overlaps && later.top >= 0 && later.bottom <= size.height && later.left >= 0 && later.right <= size.width, JSON.stringify(later));
+    const centre = later && (later.left + later.right) / 2;
+    check(`12i ${who} (${name}): after 10 seconds the sign shrinks to just the arrow`, first && !first.compact && first.textShown && later && later.compact && !later.textShown && later.width <= 50, `${JSON.stringify(first)} -> ${JSON.stringify(later)}`);
+    // Straight under the button, no wider than it: the Mass times either side stay clear
+    check(`12j ${who} (${name}): ...right under the play button, no wider than it, on screen`, later && Math.abs(centre - play.x) <= 2 && later.top >= play.y + play.halfH - 2 && later.width <= play.halfW * 2 && later.bottom <= size.height, JSON.stringify(later));
     await p.evaluate(() => window.__fire(119999));
     const stillThere = (await look()) !== null;
     await p.evaluate(() => window.__fire(120000));

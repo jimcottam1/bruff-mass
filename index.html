@@ -154,9 +154,10 @@ h1 { font-family: var(--display); font-weight: 600; font-size: 3.25rem; line-hei
   font-size: 1.5rem; font-weight: 700; line-height: 1.25;
   max-width: 20em;   /* the longer signs wrap into a few short lines rather than one long one */
 }
-/* After 30 seconds: small and see-through, still pointing at the button */
-.tap-sign.compact .arrow { width: 2.2rem; height: 2.2rem; }
-.tap-sign.compact p { font-size: 1.25rem; padding: 0.25rem 0.8rem; border-width: 2px; background: rgba(0, 0, 0, 0.55); }
+/* After 10 seconds: just the arrow, right under the play button, so the Mass times on the picture
+   (two columns either side of the button) can all be read */
+.tap-sign.compact p { display: none; }
+.tap-sign.compact .arrow { width: 2.4rem; height: 2.4rem; }
 @media (prefers-reduced-motion: no-preference) {
   .tap-sign .arrow { animation: nudge 1.2s ease-in-out infinite; }
   .tap-sign.beside .arrow { animation-name: nudge-left; }
@@ -260,8 +261,7 @@ const PARISHES = [
   kind: 'page',
   src: `https://churchcamlive.ie/live-stream-wss/index.html?id=${encodeURIComponent(cam)}&slug=${encodeURIComponent(slug)}`,
   // No forced line break: these are longer than Bruff's sign, so let them wrap to the screen
-  sign: kindOf ? 'When a service is on, a play button shows here. Tap it to start.' : 'When Mass is on, a play button shows here. Tap it to start.',
-  signShort: kindOf ? 'Tap ▶︎ when the service is on' : 'Tap ▶︎ when Mass is on'
+  sign: kindOf ? 'When a service is on, a play button shows here. Tap it to start.' : 'When Mass is on, a play button shows here. Tap it to start.'
 }));
 
 const EARLY = 10;    // minutes before Mass a card turns red
@@ -412,7 +412,7 @@ function loadHls() {
 }
 
 /** ChurchCamLive's player needs its own play button tapped: point at it until she taps the picture. */
-function showTapSign(frame, text, short) {
+function showTapSign(frame, text) {
   const sign = document.createElement('div');
   sign.className = 'tap-sign';
   sign.id = 'tap-sign';
@@ -421,14 +421,12 @@ function showTapSign(frame, text, short) {
   sign.innerHTML = `<svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3l8 9h-5v9H9v-9H4z"/></svg><p>${text || 'Tap the play button<br>to start Mass'}</p>`;
   player.append(sign);
   placeTapSign();
-  // After half a minute, shrink to a small see-through "Tap ▶" so it covers less of the picture
-  // but still points at the button. (︎ keeps ▶ a plain symbol, not a coloured emoji, on iPhones.)
+  // After 10 seconds, shrink to just the arrow under the play button, so she can read the Mass times
   setTimeout(() => {
     if (!sign.isConnected) return;
     sign.classList.add('compact');
-    sign.querySelector('p').textContent = short || 'Tap ▶︎';
     placeTapSign();
-  }, 30000);
+  }, 10000);
   // A tap on the picture moves focus into the player, which this page sees as losing focus
   const gone = () => {
     if (document.activeElement !== frame) return;
@@ -456,7 +454,8 @@ function placeTapSign() {
   const BUTTON = 34;   // half the play button's height, plus a little room
   sign.classList.remove('beside');
   sign.style.cssText = '';
-  if (y + BUTTON + sign.offsetHeight <= innerHeight - 8) {
+  // The small arrow always goes straight under the button: that's the gap between the two columns of Mass times
+  if (sign.classList.contains('compact') || y + BUTTON + sign.offsetHeight <= innerHeight - 8) {
     sign.style.left = `${(innerWidth - sign.offsetWidth) / 2}px`;
     sign.style.top = `${y + BUTTON}px`;
   } else {
@@ -502,7 +501,7 @@ function watch(c) {
     f.className = 'trim-top';
     current.el = f;
     player.prepend(f);
-    showTapSign(f, c.sign, c.signShort);
+    showTapSign(f, c.sign);
   } else {
     const v = document.createElement('video');
     v.controls = true;
