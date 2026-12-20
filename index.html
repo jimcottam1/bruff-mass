@@ -96,28 +96,16 @@ h1 { font-family: var(--display); font-weight: 600; font-size: 3.25rem; line-hei
 .note { font-size: 1.125rem; color: var(--soft); margin: 0; }
 .note a { color: var(--ink); }
 
-/* ---- More churches: links only, folded away ---- */
-.others { border-top: 2px solid var(--line); padding-top: 1rem; display: grid; gap: 0.75rem; }
-.others > summary {
-  cursor: pointer; font-size: 1.5rem; font-weight: 700; min-height: 3.5rem;
-  display: flex; align-items: center; gap: 0.6rem; list-style: none;
+/* ---- Churches around Ireland: one long list, a heading per county, nothing to unfold ---- */
+.others { border-top: 2px solid var(--line); padding-top: 1rem; display: grid; gap: 1rem; }
+.others h2 { margin: 0; font-size: 1.5rem; }
+.counties { display: grid; gap: 1.25rem; }
+.county { display: grid; gap: 0.6rem; }
+/* The county name stays at the top of the screen while she scrolls through its churches */
+.county h3 {
+  position: sticky; top: 0; z-index: 1; margin: 0; padding: 0.5rem 0.25rem;
+  background: var(--bg); font-size: 1.375rem; border-bottom: 2px solid var(--line);
 }
-.others > summary::-webkit-details-marker { display: none; }
-.others > summary::before { content: "+"; font-size: 2rem; line-height: 1; width: 1.2em; text-align: center; color: var(--accent); }
-.others[open] > summary::before { content: "\2212"; }
-.others[open] { gap: 1rem; }
-.counties { display: grid; gap: 0.6rem; }
-.county { border: 2px solid var(--line); border-radius: 14px; background: var(--card); }
-.county summary {
-  cursor: pointer; list-style: none; min-height: 3.5rem; padding: 0.4rem 1rem;
-  display: flex; align-items: center; gap: 0.6rem; font-size: 1.375rem; font-weight: 700;
-}
-.county summary::-webkit-details-marker { display: none; }
-.county summary::before { content: "+"; font-size: 1.8rem; line-height: 1; width: 1.1em; text-align: center; color: var(--accent); }
-.county[open] summary::before { content: "\2212"; }
-.county summary:focus-visible { outline: 4px solid var(--ink); outline-offset: 2px; border-radius: 12px; }
-.county .count { font-weight: 400; color: var(--soft); }
-.county .church-list { padding: 0 0.6rem 0.8rem; }
 .church-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
 .church-list button {
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
@@ -196,12 +184,12 @@ h1 { font-family: var(--display); font-weight: 600; font-size: 3.25rem; line-hei
 
   <div class="churches" id="churches"></div>
 
-  <details class="others" id="others">
-    <summary>Mass from churches around Ireland</summary>
-    <p class="note">Tap a county to see its churches. Each one opens here, full screen, like Bruff. When Mass is on, tap the play button on the picture. Most show their Mass times on the picture too.</p>
+  <section class="others" id="others" aria-labelledby="others-title">
+    <h2 id="others-title">Mass from churches around Ireland</h2>
+    <p class="note">Tap a church to watch it here, full screen, like Bruff. When Mass is on, tap the play button on the picture. Most show their Mass times on the picture too.</p>
     <div class="counties" id="church-list"></div>
     <p class="note">More churches are on the <a href="https://www.churchservices.tv/timetable/">ChurchServices.tv timetable</a>.</p>
-  </details>
+  </section>
 
   <p class="note">Times checked on 8 November 2026. They can change at Christmas and Easter, and for funerals.</p>
 </main>
@@ -637,23 +625,19 @@ back.addEventListener('click', () => {
 });
 window.addEventListener('popstate', () => { if (current) closePlayer(); });
 
-// The churches around Ireland: one fold per county, A to Z, each with one big button per church.
-// Limerick, her own county, starts open.
+// The churches around Ireland: one long list, nothing to unfold, so any church is one tap away.
+// A heading per county; Limerick, her own county, first, then the rest A to Z.
 function buildParishes() {
   const list = document.getElementById('church-list');
-  const counties = [...new Set(PARISHES.map(c => c.county))].sort();
+  const counties = [...new Set(PARISHES.map(c => c.county))].sort()
+    .sort((a, b) => (b === 'Limerick') - (a === 'Limerick'));
   for (const county of counties) {
-    const fold = document.createElement('details');
-    fold.className = 'county';
-    fold.dataset.county = county;
-    fold.open = county === 'Limerick';
+    const group = document.createElement('section');
+    group.className = 'county';
+    group.dataset.county = county;
     const churches = PARISHES.filter(c => c.county === county);
-    const head = document.createElement('summary');
+    const head = document.createElement('h3');
     head.textContent = county;
-    const n = document.createElement('span');
-    n.className = 'count';
-    n.textContent = churches.length === 1 ? ' (1 church)' : ` (${churches.length} churches)`;
-    head.append(n);
     const ul = document.createElement('ul');
     ul.className = 'church-list';
     for (const c of churches) {
@@ -676,8 +660,8 @@ function buildParishes() {
       li.append(b);
       ul.append(li);
     }
-    fold.append(head, ul);
-    list.append(fold);
+    group.append(head, ul);
+    list.append(group);
   }
 }
 

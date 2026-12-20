@@ -217,33 +217,24 @@ const MON = '2026-11-09';  // Monday: Mass at 10:00 in all three; St John's also
 // ---------- More churches ----------
 {
   const p = await open(`${MON}T14:00`);
-  const closed = await p.$eval('#others', d => d.open);
-  check('9a more churches folded away at first', closed === false);
-  await p.click('#others summary');
   const info = await p.evaluate(() => ({
-    open: document.getElementById('others').open,
-    churches: document.querySelectorAll('#church-list button').length,
+    isFold: document.getElementById('others').tagName === 'DETAILS' || !!document.querySelector('#others details'),
+    churches: [...document.querySelectorAll('#church-list button')].filter(b => b.getBoundingClientRect().height > 0).length,
     links: [...document.querySelectorAll('#others a')].map(a => a.target)
   }));
-  check('9b tapping opens it: 76 church buttons; the one ChurchServices link opens a new tab', info.open && info.churches === 76 && info.links.join() === '_blank', JSON.stringify(info));
-  const counties = await p.evaluate(() => [...document.querySelectorAll('#church-list .county')].map(d => ({ name: d.dataset.county, open: d.open })));
-  const names = counties.map(c => c.name);
-  check('9b2 ...grouped into 18 counties, A to Z', names.length === 18 && names.join() === [...names].sort().join() && names[0] === 'Carlow' && names.at(-1) === 'Wicklow', names.join());
-  check('9b3 ...only Limerick open at first', counties.filter(c => c.open).map(c => c.name).join() === 'Limerick', JSON.stringify(counties.filter(c => c.open)));
-  check('9b4 ...Bruff is not in the list (it is on the front screen)', await p.$('[data-parish*="bruff"]') === null);
-  await p.click('[data-county="Wexford"] summary');
-  const wex = await p.evaluate(() => {
-    const d = document.querySelector('[data-county="Wexford"]');
-    const b = d.querySelector('button');
-    return { open: d.open, n: d.querySelectorAll('button').length, visible: b.getBoundingClientRect().height > 0, head: d.querySelector('summary').textContent };
-  });
-  check('9b5 tapping a county shows its churches', wex.open && wex.n === 9 && wex.visible && wex.head === 'Wexford (9 churches)', JSON.stringify(wex));
+  check('9a one big list: nothing to unfold, all 76 church buttons showing; the one ChurchServices link opens a new tab', !info.isFold && info.churches === 76 && info.links.join() === '_blank', JSON.stringify(info));
+  const counties = await p.evaluate(() => [...document.querySelectorAll('#church-list .county h3')].map(h => h.textContent));
+  const rest = counties.slice(1);
+  check('9b ...a heading per county (18): Limerick first, then A to Z', counties.length === 18 && counties[0] === 'Limerick' && rest.join() === [...rest].sort().join() && rest.at(-1) === 'Wicklow', counties.join());
+  check('9b2 ...Bruff is not in the list (it is on the front screen)', await p.$('[data-parish*="bruff"]') === null);
+  const wex = await p.$$eval('[data-county="Wexford"] button', bs => bs.length);
+  check('9b3 ...each county lists its churches', wex === 9, wex);
+  await p.$eval('[data-parish="gorey-church"]', b => b.scrollIntoView({ block: 'center' }));
   await p.click('[data-parish="gorey-church"]');
   await sleep(200);
   const gorey = await p.$eval('#player iframe', f => f.src).catch(() => '');
-  check('9b6 ...and a church there opens in the same player', /id=hFHK0RZQLPqVSN0I1715077642458&slug=gorey-church$/.test(gorey), gorey);
+  check('9b4 a church in another county opens in the same player, one tap', /id=hFHK0RZQLPqVSN0I1715077642458&slug=gorey-church$/.test(gorey), gorey);
   await tapBack(p);
-  await p.click('[data-county="Wexford"] summary');
 
   // Scroll down to a church near the bottom, open it, come back
   await p.$eval('[data-parish="nicker-parish"]', b => b.scrollIntoView({ block: 'center' }));
@@ -260,8 +251,8 @@ const MON = '2026-11-09';  // Monday: Mass at 10:00 in all three; St John's also
   check("9f ...ChurchCamLive's menu bar out of sight, as on Bruff", bar === -57, `iframe top ${bar}`);
   await tapBack(p);
   s = await state(p);
-  const after = await p.evaluate(() => ({ y: Math.round(window.scrollY), open: document.getElementById('others').open }));
-  check('9g Back: the list again, still open at the same place', s.screen === 'list' && after.open && Math.abs(after.y - before) <= 2, `${JSON.stringify(after)} before ${before}`);
+  const after = await p.evaluate(() => ({ y: Math.round(window.scrollY) }));
+  check('9g Back: the list again, at the same place', s.screen === 'list' && Math.abs(after.y - before) <= 2, `${JSON.stringify(after)} before ${before}`);
   await p.click('[data-parish="limerickstmarys"]');
   await sleep(200);
   const service = await p.$eval('#tap-sign', el => el.textContent).catch(() => null);
@@ -341,7 +332,7 @@ for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its s
 // After 10 seconds the sign shrinks to just the arrow, right under the play button (between the two columns of
 // Mass times on the picture); after 2 minutes it goes
 for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its side', { width: 860, height: 412 }], ['small, on its side', { width: 760, height: 360 }]]) {
-  for (const [who, how] of [['Bruff', p => tapWatch(p, 'bruff')], ['Croom', async p => { await p.click('#others summary'); await p.click('[data-parish="croomparish"]'); }]]) {
+  for (const [who, how] of [['Bruff', p => tapWatch(p, 'bruff')], ['Croom', async p => { await p.$eval('[data-parish="croomparish"]', b => b.scrollIntoView({ block: 'center' })); await p.click('[data-parish="croomparish"]'); }]]) {
     const p = await open(`${MON}T10:05`, { size, heldTimers: true });
     await how(p);
     await sleep(100);
@@ -372,7 +363,7 @@ for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its s
 // The longer sign on the other churches must fit too, including beside the play button on a phone on its side
 for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its side', { width: 860, height: 412 }], ['small, on its side', { width: 760, height: 360 }]]) {
   const p = await open(`${MON}T10:05`, { size });
-  await p.click('#others summary');
+  await p.$eval('[data-parish="croomparish"]', b => b.scrollIntoView({ block: 'center' }));
   await p.click('[data-parish="croomparish"]');
   await sleep(200);
   const play = { x: size.width / 2, y: Math.min(size.width * 9 / 32, size.height - 40), halfW: 45, halfH: 25 };
