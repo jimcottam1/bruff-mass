@@ -17,13 +17,31 @@ const results = [];
  * heldTimers = the page's long timers (10 s and over: the sign shrinking and going) wait until the test calls
  * __fire(ms), which runs every held timer due by then. So "after 10 seconds" is exact, not a race.
  */
-async function open(when, { size = { width: 412, height: 860 }, realFeeds = false, heldTimers = false } = {}) {
+async function open(when, { size = { width: 412, height: 860 }, realFeeds = false, heldTimers = false, schedules = {}, kept = {} } = {}) {
   const page = await browser.newPage();
   await page.setViewport({ ...size, isMobile: true, hasTouch: true });
   await page.emulateTimezone('Europe/Dublin');
   await page.setRequestInterception(true);
   const blocked = realFeeds ? /churchcamlive|churchservices\.tv|fonts\.g/ : /churchcamlive|churchservices|wowza|fonts\.g/;
-  page.on('request', r => blocked.test(r.url()) ? r.abort() : r.continue());
+  // ChurchCamLive schedules: `schedules` = { cameraId: [entries] } served as their API would; any other is offline
+  page.on('request', r => {
+    const m = /bunny\.run\/api\/v3\/streams\/([^/]+)\/schedules\.json/.exec(r.url());
+    if (m) {
+      const list = schedules[decodeURIComponent(m[1])];
+      return list ? r.respond({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ schedules: list }) }) : r.abort();
+    }
+    return blocked.test(r.url()) ? r.abort() : r.continue();
+  });
+  // Nothing kept from earlier tests; `kept` = schedules already saved on the phone from an earlier visit
+  await page.evaluateOnNewDocument(kept => {
+    if (window !== window.top) return;   // only the page itself, not the players inside it
+    try {
+      if (sessionStorage.getItem('__fresh')) return;   // a reload in the same test keeps what the page saved
+      sessionStorage.setItem('__fresh', '1');
+      localStorage.clear();
+      for (const [cam, list] of Object.entries(kept)) localStorage.setItem(`schedule:${cam}`, JSON.stringify(list));
+    } catch (e) {}
+  }, kept);
   page.on('pageerror', e => results.push({ name: `JS error at ${when}`, ok: false, detail: e.message }));
   if (heldTimers) await page.evaluateOnNewDocument(() => {
     const realSetTimeout = window.setTimeout;
@@ -388,6 +406,107 @@ for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its s
   await tapWatch(p, 'bruff');
   const again = await p.evaluate(() => document.querySelectorAll('#tap-sign').length);
   check('12f the sign comes back (once) the next time she opens Bruff', again === 1, `${again} signs`);
+  await p.close();
+}
+
+// ---------- Mass times from ChurchCamLive's schedules ----------
+const BRUFF_CAM = 'x29PisZgApVSvxdC4220284433047508';
+const CROOM_CAM = '290244756760824497677453';
+const entry = (first_start, first_end, recurring_rule = null, schedule_name = null, more = {}) =>
+  ({ first_start, first_end, recurring_rule, schedule_name, is_recurring: recurring_rule ? 1 : 0, is_visible: 1, repeat_until: null, ...more });
+const BRUFF_SCHEDULE = [
+  entry('2026-04-20 10:00:00', '2026-04-20 11:00:00', 'FREQ=WEEKLY;BYDAY=MO,WE,FR', 'Weekly Mass'),
+  entry('2026-04-20 18:00:00', '2026-04-20 19:00:00', 'FREQ=WEEKLY;BYDAY=SA'),
+  entry('2026-04-20 11:00:00', '2026-04-20 12:00:00', 'FREQ=WEEKLY;BYDAY=SU'),
+  entry('2026-12-22 11:45:00', '2026-12-22 13:30:00', null, 'funeral '),
+  entry('2026-12-24 21:00:00', '2026-12-24 22:00:00', null, 'Christmas Eve Mass'),
+  entry('2026-12-21 15:00:00', '2026-12-21 16:00:00', null, 'Mass', { is_visible: 0 })   // hidden by the parish
+];
+const CROOM_SCHEDULE = [
+  entry('2026-01-28 10:00:00', '2026-01-28 12:00:00', 'FREQ=WEEKLY;BYDAY=MO,WE,FR'),
+  entry('2026-01-28 18:00:00', '2026-01-28 20:00:00', 'FREQ=WEEKLY;BYDAY=SA'),
+  entry('2026-01-28 11:00:00', '2026-01-28 13:00:00', 'FREQ=WEEKLY;BYDAY=SU', '& Holy Days')
+];
+const FEEDS = { [BRUFF_CAM]: BRUFF_SCHEDULE, [CROOM_CAM]: CROOM_SCHEDULE };
+const listWhen = (p, id) => p.$eval(`[data-parish="${id}"]`, b => ({ when: b.querySelector('.when').hidden ? '' : b.querySelector('.when').textContent, live: b.classList.contains('live') }));
+{
+  // Monday 21 December, 2 in the afternoon
+  const p = await open('2026-12-21T14:00', { schedules: FEEDS });
+  await sleep(400);
+  const s = await state(p);
+  check('13a Bruff card: next is the funeral the parish added, by its name', s.bruff.next === 'Next: Funeral, Tomorrow at 11:45 in the morning' && !s.bruff.live, JSON.stringify(s.bruff));
+  const hours = await p.$eval('#church-bruff .hours', el => el.textContent);
+  check("13b ...its weekly times written out from the schedule, as before", hours === 'Monday, Wednesday and Friday: 10 in the morning. Saturday: 6 in the evening. Sunday: 11 in the morning.', hours);
+  const croom = await listWhen(p, 'croomparish');
+  check('13c a church in the list shows its next Mass', croom.when === 'Next Mass: Wednesday at 10 in the morning' && !croom.live, JSON.stringify(croom));
+  const none = await listWhen(p, 'ballybricken');
+  check('13d ...one with no schedule shows no line at all', none.when === '', JSON.stringify(none));
+  const stjohns = s.stjohns.next;
+  check("13e St John's (not on ChurchCamLive) still uses the times typed in", stjohns === 'Next Mass: Today at 5:45 in the evening', stjohns);
+
+  // Open Croom while nothing's on: the next Mass shows along the bottom
+  await p.$eval('[data-parish="croomparish"]', b => b.scrollIntoView({ block: 'center' }));
+  await p.click('[data-parish="croomparish"]');
+  await sleep(200);
+  const banner = await p.$eval('#next-banner', el => {
+    const r = el.getBoundingClientRect();
+    return { text: el.textContent, bottom: Math.round(innerHeight - r.bottom), inside: r.left >= 0 && r.right <= innerWidth };
+  }).catch(() => null);
+  check('13f in the player: "Next Mass" along the bottom when nothing is on', banner && banner.text === 'Next Mass: Wednesday at 10 in the morning.' && banner.inside && banner.bottom >= 10, JSON.stringify(banner));
+  await tapBack(p);
+  await p.close();
+}
+{
+  // Christmas Eve, 5 to 9: the Christmas Eve Mass is about to start in Bruff
+  const p = await open('2026-12-24T20:55', { schedules: FEEDS });
+  await sleep(400);
+  const s = await state(p);
+  check('13g Bruff card goes red for a Christmas Mass the parish added', s.bruff.live && s.bruff.next === 'Christmas Eve Mass starts in 5 minutes', JSON.stringify(s.bruff));
+  await p.close();
+}
+{
+  // Wednesday 23 December, half past 10: Croom's Mass is on
+  const p = await open('2026-12-23T10:30', { schedules: FEEDS });
+  await sleep(400);
+  const croom = await listWhen(p, 'croomparish');
+  check('13h a church in the list goes red while Mass is on there', croom.live && croom.when === 'Mass is on now', JSON.stringify(croom));
+  await p.$eval('[data-parish="croomparish"]', b => b.scrollIntoView({ block: 'center' }));
+  await p.click('[data-parish="croomparish"]');
+  await sleep(200);
+  const banner = await p.$('#next-banner');
+  check('13i ...and opening it shows no "next Mass" line (it is on now)', banner === null);
+  await p.close();
+}
+{
+  // No signal, but the schedule was kept from an earlier visit
+  const p = await open('2026-12-21T14:00', { kept: { [CROOM_CAM]: CROOM_SCHEDULE } });
+  await sleep(400);
+  const croom = await listWhen(p, 'croomparish');
+  check('13j no signal: times still show from the copy kept on the phone', croom.when === 'Next Mass: Wednesday at 10 in the morning', JSON.stringify(croom));
+  const s = await state(p);
+  check('13k no signal and nothing kept: Bruff falls back to the times typed in', s.bruff.next === 'Next Mass: Wednesday at 10 in the morning', JSON.stringify(s.bruff));
+  await p.close();
+}
+{
+  // The schedule reader on its own, with the other kinds of entry parishes use
+  const p = await open('2026-12-21T14:00');
+  const r = await p.evaluate(() => {
+    const e = (first_start, first_end, recurring_rule, more = {}) => ({ first_start, first_end, recurring_rule, schedule_name: '', is_recurring: recurring_rule === null ? 0 : 1, is_visible: 1, repeat_until: null, ...more });
+    const now = irishNow(clock());
+    const times = list => scheduleEvents(list, now).map(x => new Date(x.start * 60000).toISOString().slice(0, 16)).sort();
+    return {
+      run: weeklyHours([e('2026-01-05 10:00:00', '2026-01-05 10:45:00', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'), e('2026-01-05 19:30:00', '2026-01-05 20:15:00', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR')], now),
+      ended: weeklyHours([e('2026-01-05 10:00:00', '2026-01-05 10:45:00', 'FREQ=WEEKLY;BYDAY=SU', { repeat_until: '2026-06-01 23:59:59' })], now),
+      yearly: times([e('2025-12-23 19:30:00', '2025-12-23 21:00:00', 'FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=23')]),
+      daily: times([e('2026-12-20 19:30:00', '2026-12-20 20:30:00', '', { repeat_until: '2026-12-23 23:59:59' })]),
+      fortnight: times([e('2026-12-07 09:00:00', '2026-12-07 09:30:00', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO')])
+    };
+  });
+  check('13l weekly times Monday to Friday are said as "Monday to Friday"', r.run === 'Monday to Friday: 10 in the morning and 7:30 in the evening.', r.run);
+  check('13m a weekly Mass that has ended is left out', r.ended === '', r.ended);
+  check('13n a Mass every 23 December', r.yearly.join() === '2026-12-23T19:30', r.yearly.join());
+  check('13o a Mass every day until a date', r.daily.join() === '2026-12-20T19:30,2026-12-21T19:30,2026-12-22T19:30,2026-12-23T19:30', r.daily.join());
+  check('13p a Mass every second Monday', r.fortnight.join() === '2026-12-21T09:00', r.fortnight.join());
   await p.close();
 }
 

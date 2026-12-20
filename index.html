@@ -117,6 +117,11 @@ h1 { font-family: var(--display); font-weight: 600; font-size: 3.25rem; line-hei
 .church-list button:focus-visible { outline: 4px solid var(--ink); outline-offset: 2px; }
 .church-list button:active { transform: translateY(2px); }
 .church-list .kind { font-weight: 400; color: var(--soft); }
+.church-list .when { display: flex; align-items: center; gap: 0.45rem; margin-top: 0.2rem; font-size: 1.125rem; font-weight: 400; color: var(--soft); }
+.church-list .when[hidden] { display: none; }
+.church-list button.live { background: var(--live-bg); border: 3px solid var(--live); }
+.church-list button.live .when { color: var(--ink); font-weight: 700; }
+.church-list .when .dot { width: 0.8rem; height: 0.8rem; }
 
 /* ---- Player: the chosen church fills the whole screen, with a big Back button ---- */
 .player { position: fixed; inset: 0; background: #000; color: #fff; }
@@ -141,6 +146,15 @@ h1 { font-family: var(--display); font-weight: 600; font-size: 3.25rem; line-hei
   display: grid; justify-items: center; gap: 0.2rem;
   pointer-events: none;
   text-align: center;
+}
+/* When the next Mass is, along the bottom (only shown while nothing is on) */
+.next-banner {
+  position: absolute; z-index: 1; pointer-events: none;
+  left: 50%; transform: translateX(-50%);
+  bottom: max(14px, env(safe-area-inset-bottom));
+  width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 0.6rem 1rem;
+  border-radius: 14px; background: rgba(0, 0, 0, 0.78); color: #fff;
+  font-size: 1.25rem; font-weight: 700; line-height: 1.3; text-align: center; text-wrap: balance;
 }
 /* No room below the play button (phone on its side): sit beside it, pointing left */
 .tap-sign.beside { grid-auto-flow: column; align-items: center; gap: 0.4rem; text-align: left; }
@@ -191,7 +205,7 @@ h1 { font-family: var(--display); font-weight: 600; font-size: 3.25rem; line-hei
     <p class="note">More churches are on the <a href="https://www.churchservices.tv/timetable/">ChurchServices.tv timetable</a>.</p>
   </section>
 
-  <p class="note">Times checked on 8 November 2026. They can change at Christmas and Easter, and for funerals.</p>
+  <p class="note">Bruff's times, and the times in the list, come from each church's ChurchCamLive schedule, so Christmas Masses and funerals show when the parish adds them. St John's and St Mary's times were checked on 8 November 2026; they can change at Christmas and Easter, and for funerals.</p>
 </main>
 
 <section class="player" id="player" hidden aria-label="Mass video">
@@ -212,7 +226,10 @@ const CHURCHES = [
     kind: 'page',
     src: 'https://churchcamlive.ie/live-stream-wss/index.html?id=x29PisZgApVSvxdC4220284433047508&slug=bruffparishwebcam',
     hint: 'Tap the play button in the middle of the picture.',
-    hours: 'Monday, Wednesday and Friday: 10 in the morning. Saturday: 6 in the evening. Sunday: 11 in the morning.',
+    // Bruff's times come from its ChurchCamLive schedule (so Christmas and funerals show too);
+    // hours and masses below are only used if that can't be fetched and no copy is kept on the phone.
+    cam: 'x29PisZgApVSvxdC4220284433047508',
+    hours:'Monday, Wednesday and Friday: 10 in the morning. Saturday: 6 in the evening. Sunday: 11 in the morning.',
     masses: [{ day: 1, at: 600 }, { day: 3, at: 600 }, { day: 5, at: 600 }, { day: 6, at: 1080 }, { day: 0, at: 660 }]
   },
   {
@@ -318,7 +335,8 @@ const PARISHES = [
   ['Wexford', 'Rowe Street Church Wexford', 'rowe-street-wexford', '0h08RWX8qnp50TBg1715076103143'],
   ['Wicklow', 'Aughrim', 'aughrim-parish', 'aughrim']
 ].map(([county, name, slug, cam, kindOf]) => ({
-  id: slug, county, name, kindOf,
+  id: slug, county, name, kindOf, cam,
+  word: kindOf ? 'service' : 'Mass',
   kind: 'page',
   src: `https://churchcamlive.ie/live-stream-wss/index.html?id=${encodeURIComponent(cam)}&slug=${encodeURIComponent(slug)}`,
   // No forced line break: these are longer than Bruff's sign, so let them wrap to the screen
@@ -339,13 +357,155 @@ const FAKE_START = Date.parse(new URLSearchParams(location.search).get('now') ||
 const LOADED = Date.now();
 const clock = () => isNaN(FAKE_START) ? new Date() : new Date(FAKE_START + (Date.now() - LOADED));
 
-/** Day of week and minutes after midnight in Ireland, whatever the phone's own time zone. */
+/**
+ * Ireland's wall clock, whatever the phone's own time zone: day of week, minutes after midnight,
+ * the date as a day count (dayNum), and `at` = dayNum * 1440 + minutes, for comparing with Mass times.
+ */
 function irishNow(date) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/Dublin', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    timeZone: 'Europe/Dublin', year: 'numeric', month: '2-digit', day: '2-digit',
+    weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
   }).formatToParts(date).map(p => [p.type, p.value]));
   const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(parts.weekday);
-  return { day, minutes: Number(parts.hour) * 60 + Number(parts.minute) };
+  const minutes = Number(parts.hour) * 60 + Number(parts.minute);
+  const dayNum = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)) / 86400000;
+  return { day, minutes, dayNum, at: dayNum * 1440 + minutes };
+}
+
+/** Day of week (0 = Sunday) of a day count: day 0, 1 January 1970, was a Thursday. */
+const weekdayOf = dayNum => (dayNum + 4) % 7;
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+// ---- Mass times as dated events: { start, end, name } in Irish minutes (see irishNow().at) ----
+
+/** The weekly times typed in above, from yesterday to a week ahead. */
+function weeklyEvents(masses, now) {
+  const out = [];
+  for (let d = now.dayNum - 1; d <= now.dayNum + 8; d++) {
+    for (const m of masses) if (m.day === weekdayOf(d)) out.push({ start: d * 1440 + m.at, end: d * 1440 + m.at + LENGTH, name: '' });
+  }
+  return out;
+}
+
+/** "2026-12-24 18:00:00" (Irish time, as ChurchCamLive gives it) as Irish minutes */
+function parseStamp(text) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)/.exec(text || '');
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 * 1440 + Number(m[4]) * 60 + Number(m[5]) : NaN;
+}
+const RULE_DAYS = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
+const ruleOf = s => Object.fromEntries((s.recurring_rule || '').split(';').filter(Boolean).map(p => p.split('=')));
+
+/** A church's ChurchCamLive schedule, from yesterday to nine days ahead: weekly Masses, funerals, Christmas... */
+function scheduleEvents(schedules, now) {
+  const fromDay = now.dayNum - 1, toDay = now.dayNum + 9;
+  const out = [];
+  for (const s of schedules) {
+    if (!s.is_visible) continue;
+    const start = parseStamp(s.first_start), end = parseStamp(s.first_end);
+    if (isNaN(start)) continue;
+    const length = end > start ? end - start : LENGTH;
+    const name = (s.schedule_name || '').trim();
+    if (!s.is_recurring) {
+      if (start + length > fromDay * 1440 && start < toDay * 1440) out.push({ start, end: start + length, name, once: true });
+      continue;
+    }
+    const rule = ruleOf(s);
+    let until = parseStamp(s.repeat_until);
+    if (rule.UNTIL) until = Math.min(isNaN(until) ? Infinity : until, parseStamp(`${rule.UNTIL.slice(0, 4)}-${rule.UNTIL.slice(4, 6)}-${rule.UNTIL.slice(6, 8)} 23:59`));
+    if (isNaN(until)) until = Infinity;
+    const firstDay = Math.floor(start / 1440), at = start - firstDay * 1440;
+    const every = Number(rule.INTERVAL) || 1;
+    const days = rule.BYDAY ? rule.BYDAY.split(',').map(x => RULE_DAYS[x.slice(-2)]) : [weekdayOf(firstDay)];
+    for (let d = Math.max(fromDay, firstDay); d < toDay; d++) {
+      const t = d * 1440 + at;
+      if (t > until) break;
+      const date = new Date(d * 86400000);
+      let hit = false;
+      if (rule.FREQ === 'WEEKLY') {
+        const weeks = Math.floor((d - firstDay + ((weekdayOf(firstDay) + 6) % 7)) / 7);   // weeks run Monday to Sunday
+        hit = days.includes(weekdayOf(d)) && weeks % every === 0;
+      } else if (!rule.FREQ || rule.FREQ === 'DAILY') {
+        hit = (d - firstDay) % every === 0;   // no rule at all: every day until repeat_until
+      } else if (rule.FREQ === 'MONTHLY' || rule.FREQ === 'YEARLY') {
+        const first = new Date(firstDay * 86400000);
+        const month = Number(rule.BYMONTH) || first.getUTCMonth() + 1;
+        const dayOfMonth = Number(rule.BYMONTHDAY) || first.getUTCDate();
+        hit = date.getUTCDate() === dayOfMonth && (rule.FREQ === 'MONTHLY' || date.getUTCMonth() + 1 === month);
+      }
+      if (hit) out.push({ start: t, end: t + length, name });
+    }
+  }
+  return out;
+}
+
+/** What to call an event: the church's usual word ("Mass") unless it's something else, like a funeral or a concert */
+function label(e, word) {
+  const n = e.name.replace(/\s+/g, ' ');
+  if (!n) return word;
+  if (e.once) return /^(holy |vigil |weekly |daily )?mass$/i.test(n) ? word : n[0].toUpperCase() + n.slice(1);
+  // Weekly entries are named all sorts ("Vigil", "Sunday Mass", "& Holy Days", a chapel's name): call them Mass,
+  // unless they're plainly something else
+  if (new RegExp(`${word}$`, 'i').test(n)) return word;   // "Sunday Service" at a church whose word is "service"
+  return /service|devotion|liturgy|communion|rosary|adoration|novena|concert/i.test(n) && !/mass/i.test(n) ? n : word;
+}
+
+/** A church's weekly times from its ChurchCamLive schedule, in the same words as the typed-in ones */
+function weeklyHours(schedules, now) {
+  const groups = new Map();
+  for (const s of schedules) {
+    const rule = ruleOf(s);
+    if (!s.is_visible || !s.is_recurring || rule.FREQ !== 'WEEKLY' || !rule.BYDAY) continue;
+    if (parseStamp(s.repeat_until) < now.at) continue;
+    if (label({ name: s.schedule_name || '' }, 'Mass') !== 'Mass') continue;
+    const days = rule.BYDAY.split(',').map(x => RULE_DAYS[x.slice(-2)]).sort((a, b) => (a + 6) % 7 - (b + 6) % 7);
+    const key = days.join();
+    if (!groups.has(key)) groups.set(key, { days, times: [] });
+    const at = parseStamp(s.first_start) % 1440;
+    if (!groups.get(key).times.includes(at)) groups.get(key).times.push(at);
+  }
+  const and = list => list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0];
+  const dayList = days => {
+    const order = days.map(d => (d + 6) % 7);   // Monday = 0
+    const run = days.length >= 3 && order.every((d, i) => i === 0 || d === order[i - 1] + 1);
+    return run ? `${DAYS[days[0]]} to ${DAYS[days.at(-1)]}` : and(days.map(d => DAYS[d]));
+  };
+  return [...groups.values()]
+    .sort((a, b) => (a.days[0] + 6) % 7 - (b.days[0] + 6) % 7)
+    .map(g => `${dayList(g.days)}: ${and(g.times.sort((a, b) => a - b).map(spoken))}.`)
+    .join(' ');
+}
+
+// ---- ChurchCamLive schedules: fetched when the page opens and every half hour, and kept on the phone ----
+const SCHEDULE_URL = cam => `https://mc-wp8jj64y0w.bunny.run/api/v3/streams/${encodeURIComponent(cam)}/schedules.json`;
+const schedules = new Map();   // camera id -> that church's schedule list
+function loadSchedules() {
+  const cams = [...new Set([...CHURCHES, ...PARISHES].map(c => c.cam).filter(Boolean))];
+  // The last copy kept on the phone first, so times show at once, even with no signal
+  for (const cam of cams) {
+    try { const kept = JSON.parse(localStorage.getItem(`schedule:${cam}`)); if (Array.isArray(kept)) schedules.set(cam, kept); } catch (e) {}
+  }
+  update();
+  let next = 0;
+  const worker = async () => {
+    while (next < cams.length) {
+      const cam = cams[next++];
+      try {
+        const r = await fetch(SCHEDULE_URL(cam));
+        const list = r.status === 404 ? [] : r.ok ? (await r.json()).schedules : null;
+        if (!Array.isArray(list)) continue;
+        schedules.set(cam, list);
+        try { localStorage.setItem(`schedule:${cam}`, JSON.stringify(list)); } catch (e) {}
+      } catch (e) { /* no signal: keep what we had */ }
+    }
+  };
+  return Promise.all(Array.from({ length: 6 }, worker)).then(update);
+}
+
+/** Every Mass time we know for a church: its ChurchCamLive schedule if we have one, else the times typed in here */
+function eventsOf(c, now) {
+  const list = c.cam && schedules.get(c.cam);
+  if (list && list.some(s => s.is_visible)) return scheduleEvents(list, now);
+  return c.masses ? weeklyEvents(c.masses, now) : [];
 }
 
 /** "11 in the morning", "6 in the evening", "12 noon" */
@@ -363,22 +523,33 @@ function inWords(minutes) {
   return `${hours} hour${hours === 1 ? '' : 's'}`;
 }
 
-/** What to say about one church right now: { live, text, until } */
-function status(date, masses) {
+/** What to say about one church right now: { live, text, until }. text is '' if we know of nothing coming up. */
+function status(date, c) {
   const now = irishNow(date);
-  const week = 7 * 1440;
-  const nowInWeek = now.day * 1440 + now.minutes;
-  let best = null;
-  for (const m of masses) {
-    let ahead = (m.day * 1440 + m.at - nowInWeek + week) % week;
-    if (ahead > week - LENGTH) ahead -= week;   // started less than an hour ago: it's on now
-    if (best === null || ahead < best.ahead) best = { ...m, ahead };
+  const word = c.word || 'Mass';
+  const cap = t => t[0].toUpperCase() + t.slice(1);
+  const events = eventsOf(c, now).sort((a, b) => a.start - b.start);
+  // On now, or starting within EARLY minutes: the card goes red
+  const on = events.find(e => e.start - EARLY <= now.at && now.at < e.end);
+  if (on) {
+    const what = cap(label(on, word));
+    if (on.start <= now.at) return { live: true, text: `${what} is on now`, until: `It started at ${spoken(on.start % 1440)}.` };
+    return { live: true, text: `${what} starts in ${inWords(on.start - now.at)}`, until: 'You can open it now and wait.' };
   }
-  if (best.ahead <= 0) return { live: true, text: 'Mass is on now', until: `It started at ${spoken(best.at)}.` };
-  if (best.ahead <= EARLY) return { live: true, text: `Mass starts in ${inWords(best.ahead)}`, until: 'You can open it now and wait.' };
-  const daysAhead = (best.day - now.day + 7) % 7;
-  const dayWord = daysAhead === 0 ? 'Today' : daysAhead === 1 ? 'Tomorrow' : DAYS[best.day];
-  return { live: false, text: `Next Mass: ${dayWord} at ${spoken(best.at)}`, until: daysAhead === 0 ? `That's in ${inWords(best.ahead)}.` : '' };
+  const next = events.find(e => e.start > now.at);
+  if (!next) return { live: false, text: '', until: '' };
+  const day = Math.floor(next.start / 1440);
+  const daysAhead = day - now.dayNum;
+  const date2 = new Date(day * 86400000);
+  const dayWord = daysAhead === 0 ? 'Today' : daysAhead === 1 ? 'Tomorrow'
+    : daysAhead < 7 ? DAYS[weekdayOf(day)] : `${DAYS[weekdayOf(day)]} ${date2.getUTCDate()} ${MONTHS[date2.getUTCMonth()]}`;
+  const what = label(next, word);
+  const when = `${dayWord} at ${spoken(next.start % 1440)}`;
+  return {
+    live: false,
+    text: what === word ? `Next ${word}: ${when}` : `Next: ${what}, ${when}`,
+    until: daysAhead === 0 ? `That's in ${inWords(next.start - now.at)}.` : ''
+  };
 }
 
 function dotEl() {
@@ -416,12 +587,25 @@ function buildCards() {
 function update() {
   const now = clock();
   for (const c of CHURCHES) {
-    const s = status(now, c.masses);
+    if (!c.el) continue;
+    const s = status(now, c);
     c.el.classList.toggle('live', s.live);
     const next = c.el.querySelector('.next');
     next.textContent = s.text;
     if (s.live) next.prepend(dotEl());
     c.el.querySelector('.until').textContent = s.until;
+    // Bruff: its weekly times as ChurchCamLive has them, so a change there shows here too
+    const list = c.cam && schedules.get(c.cam);
+    c.el.querySelector('.hours').textContent = (list && weeklyHours(list, irishNow(now))) || c.hours;
+  }
+  // The list: when each church's next Mass is, red if it's on now
+  for (const c of PARISHES) {
+    if (!c.button) continue;
+    const s = status(now, c);
+    c.button.classList.toggle('live', s.live);
+    c.when.textContent = s.text;
+    if (s.live) c.when.prepend(dotEl());
+    c.when.hidden = !s.text;
   }
 }
 
@@ -453,10 +637,10 @@ function offAir(c) {
   if (!current || current.church !== c) return;
   if (current.el) current.el.remove();
   if (current.hls) { current.hls.destroy(); current.hls = null; }
-  const s = status(clock(), c.masses);
+  const s = status(clock(), c);
   showMessage([
     [`${c.name} isn't showing anything at the moment.`],
-    [s.live ? 'It may start in a minute or two. Tap Back and try again shortly.' : s.text + '.', 'small']
+    [s.live ? 'It may start in a minute or two. Tap Back and try again shortly.' : s.text ? s.text + '.' : 'Tap Back and try again later.', 'small']
   ]);
 }
 
@@ -473,7 +657,16 @@ function loadHls() {
 }
 
 /** ChurchCamLive's player needs its own play button tapped: point at it until she taps the picture. */
-function showTapSign(frame, text) {
+function showTapSign(frame, text, note) {
+  // note = when the next Mass is (only when nothing's on): along the bottom, clear of the play button
+  const banner = note ? document.createElement('p') : null;
+  if (banner) {
+    banner.className = 'next-banner';
+    banner.id = 'next-banner';
+    banner.setAttribute('role', 'status');
+    banner.textContent = note;
+    player.append(banner);
+  }
   const sign = document.createElement('div');
   sign.className = 'tap-sign';
   sign.id = 'tap-sign';
@@ -496,6 +689,7 @@ function showTapSign(frame, text) {
   const check = () => setTimeout(gone, 0);
   const removeSign = () => {
     sign.remove();
+    if (banner) banner.remove();
     window.removeEventListener('blur', check);
     window.removeEventListener('resize', placeTapSign);
   };
@@ -562,7 +756,9 @@ function watch(c) {
     f.className = 'trim-top';
     current.el = f;
     player.prepend(f);
-    showTapSign(f, c.sign);
+    // When nothing's on, say when the next Mass is, so she knows when to come back
+    const s = status(clock(), c);
+    showTapSign(f, c.sign, s.live ? '' : s.text ? `${s.text}.${s.until ? ' ' + s.until : ''}` : '');
   } else {
     const v = document.createElement('video');
     v.controls = true;
@@ -645,16 +841,23 @@ function buildParishes() {
       const b = document.createElement('button');
       b.type = 'button';
       b.dataset.parish = c.id;
-      // Name and note in one span, so the button's › arrow stays at the far end
-      const label = document.createElement('span');
-      label.textContent = c.name;
+      // Name, note and next Mass in one span, so the button's › arrow stays at the far end
+      const text = document.createElement('span');
+      text.className = 'name';
+      text.textContent = c.name;
       if (c.kindOf) {
         const k = document.createElement('span');
         k.className = 'kind';
         k.textContent = ` (${c.kindOf})`;
-        label.append(k);
+        text.append(k);
       }
-      b.append(label);
+      // "Next Mass: Sunday at 11 in the morning", filled in by update() from ChurchCamLive's schedule
+      c.when = document.createElement('span');
+      c.when.className = 'when';
+      c.when.hidden = true;
+      text.append(c.when);
+      c.button = b;
+      b.append(text);
       b.setAttribute('aria-label', `Watch ${c.name}, County ${county}`);
       b.addEventListener('click', () => watch(c));
       li.append(b);
@@ -671,6 +874,8 @@ for (const a of document.querySelectorAll('#others a')) { a.target = '_blank'; a
 buildParishes();
 buildCards();
 update();
+loadSchedules();
+setInterval(loadSchedules, 30 * 60000);
 // Fetch the video library early, so a tap on a Limerick church starts quickly
 if (!APPLE_HLS) setTimeout(() => loadHls().catch(() => { hlsReady = null; }), 1500);
 setInterval(update, 30000);
