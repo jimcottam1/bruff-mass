@@ -225,7 +225,25 @@ const MON = '2026-11-09';  // Monday: Mass at 10:00 in all three; St John's also
     churches: document.querySelectorAll('#church-list button').length,
     links: [...document.querySelectorAll('#others a')].map(a => a.target)
   }));
-  check('9b tapping opens it: 17 church buttons; the one ChurchServices link opens a new tab', info.open && info.churches === 17 && info.links.join() === '_blank', JSON.stringify(info));
+  check('9b tapping opens it: 76 church buttons; the one ChurchServices link opens a new tab', info.open && info.churches === 76 && info.links.join() === '_blank', JSON.stringify(info));
+  const counties = await p.evaluate(() => [...document.querySelectorAll('#church-list .county')].map(d => ({ name: d.dataset.county, open: d.open })));
+  const names = counties.map(c => c.name);
+  check('9b2 ...grouped into 18 counties, A to Z', names.length === 18 && names.join() === [...names].sort().join() && names[0] === 'Carlow' && names.at(-1) === 'Wicklow', names.join());
+  check('9b3 ...only Limerick open at first', counties.filter(c => c.open).map(c => c.name).join() === 'Limerick', JSON.stringify(counties.filter(c => c.open)));
+  check('9b4 ...Bruff is not in the list (it is on the front screen)', await p.$('[data-parish*="bruff"]') === null);
+  await p.click('[data-county="Wexford"] summary');
+  const wex = await p.evaluate(() => {
+    const d = document.querySelector('[data-county="Wexford"]');
+    const b = d.querySelector('button');
+    return { open: d.open, n: d.querySelectorAll('button').length, visible: b.getBoundingClientRect().height > 0, head: d.querySelector('summary').textContent };
+  });
+  check('9b5 tapping a county shows its churches', wex.open && wex.n === 9 && wex.visible && wex.head === 'Wexford (9 churches)', JSON.stringify(wex));
+  await p.click('[data-parish="gorey-church"]');
+  await sleep(200);
+  const gorey = await p.$eval('#player iframe', f => f.src).catch(() => '');
+  check('9b6 ...and a church there opens in the same player', /id=hFHK0RZQLPqVSN0I1715077642458&slug=gorey-church$/.test(gorey), gorey);
+  await tapBack(p);
+  await p.click('[data-county="Wexford"] summary');
 
   // Scroll down to a church near the bottom, open it, come back
   await p.$eval('[data-parish="nicker-parish"]', b => b.scrollIntoView({ block: 'center' }));

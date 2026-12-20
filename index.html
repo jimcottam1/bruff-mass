@@ -98,14 +98,26 @@ h1 { font-family: var(--display); font-weight: 600; font-size: 3.25rem; line-hei
 
 /* ---- More churches: links only, folded away ---- */
 .others { border-top: 2px solid var(--line); padding-top: 1rem; display: grid; gap: 0.75rem; }
-.others summary {
+.others > summary {
   cursor: pointer; font-size: 1.5rem; font-weight: 700; min-height: 3.5rem;
   display: flex; align-items: center; gap: 0.6rem; list-style: none;
 }
-.others summary::-webkit-details-marker { display: none; }
-.others summary::before { content: "+"; font-size: 2rem; line-height: 1; width: 1.2em; text-align: center; color: var(--accent); }
-.others[open] summary::before { content: "\2212"; }
+.others > summary::-webkit-details-marker { display: none; }
+.others > summary::before { content: "+"; font-size: 2rem; line-height: 1; width: 1.2em; text-align: center; color: var(--accent); }
+.others[open] > summary::before { content: "\2212"; }
 .others[open] { gap: 1rem; }
+.counties { display: grid; gap: 0.6rem; }
+.county { border: 2px solid var(--line); border-radius: 14px; background: var(--card); }
+.county summary {
+  cursor: pointer; list-style: none; min-height: 3.5rem; padding: 0.4rem 1rem;
+  display: flex; align-items: center; gap: 0.6rem; font-size: 1.375rem; font-weight: 700;
+}
+.county summary::-webkit-details-marker { display: none; }
+.county summary::before { content: "+"; font-size: 1.8rem; line-height: 1; width: 1.1em; text-align: center; color: var(--accent); }
+.county[open] summary::before { content: "\2212"; }
+.county summary:focus-visible { outline: 4px solid var(--ink); outline-offset: 2px; border-radius: 12px; }
+.county .count { font-weight: 400; color: var(--soft); }
+.county .church-list { padding: 0 0.6rem 0.8rem; }
 .church-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
 .church-list button {
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
@@ -185,10 +197,10 @@ h1 { font-family: var(--display); font-weight: 600; font-size: 3.25rem; line-hei
   <div class="churches" id="churches"></div>
 
   <details class="others" id="others">
-    <summary>More churches in Limerick</summary>
-    <p class="note">Each one opens here, full screen, like Bruff. When Mass is on, tap the play button on the picture. Most show their Mass times on the picture too.</p>
-    <ul class="church-list" id="church-list"></ul>
-    <p class="note">More Limerick churches are on the <a href="https://www.churchservices.tv/timetable/">ChurchServices.tv timetable</a>.</p>
+    <summary>Mass from churches around Ireland</summary>
+    <p class="note">Tap a county to see its churches. Each one opens here, full screen, like Bruff. When Mass is on, tap the play button on the picture. Most show their Mass times on the picture too.</p>
+    <div class="counties" id="church-list"></div>
+    <p class="note">More churches are on the <a href="https://www.churchservices.tv/timetable/">ChurchServices.tv timetable</a>.</p>
   </details>
 
   <p class="note">Times checked on 8 November 2026. They can change at Christmas and Easter, and for funerals.</p>
@@ -235,29 +247,90 @@ const CHURCHES = [
   }
 ];
 
-// ---- More churches: all on ChurchCamLive, so each opens in the same player as Bruff ----
-// cam = the parish's camera id from ChurchCamLive's public stream list (churchcamlive.ie/data/streams_datav2.json),
+// ---- Churches around Ireland, by county: all on ChurchCamLive, so each opens in the same player as Bruff ----
+// [county, name, slug, cam, (optional) denomination]. From ChurchCamLive's public stream list
+// (churchcamlive.ie/data/streams_datav2.json, checked 20 December 2026; funeral homes and locked streams left out).
+// cam = the parish's camera id,
 // slug = its page name on churchcamlive.ie. Their cameras are usually off between Masses, so the sign says so.
 const PARISHES = [
-  ['Ballybricken', 'ballybricken', '032331731063932404551387'],
-  ['Ballylanders', 'ballylanders', 'Ballylandersrtsp'],
-  ['Banogue', 'banogueparish', '337693693773701577649809'],
-  ['Caherconlish and Caherline', 'caherconlish-caherline-parish', '521918922528984795774646'],
-  ['Cappamore', 'cappamore-parish', '455573199197787858786651'],
-  ['Croom', 'croomparish', '290244756760824497677453'],
-  ['Doon', 'doon-parish-live-stream', '596899265917699648735053'],
-  ['Hospital and Herbertstown', 'hospitalherbertstown', 'hospital'],
-  ['Kilbehenny and Anglesboro', 'kilbehennyanglesboro', '936306060900122220955473'],
-  ['Kilmallock', 'kilmallock-parish', '201307229742514062043621'],
-  ['Kilteely and Dromkeen', 'kilteely-dromkeen-parish', '168969757931601457816856'],
-  ['Knockainey', 'knockainey-parish-live-stream', '915055914983732993912825'],
-  ['Knocklong and Glenbrohane', 'knocklong-glenbrohane-parish-live-stream', '738770128437669500772677'],
-  ['Lough Gur and Patrickswell', 'lough-gur-patrickswell', '077452678173024423388694'],
-  ['Nicker', 'nicker-parish', '279628125100520621118750'],
-  ['Queen of Peace', 'queen-of-peace', 'queenofpeace'],
-  ["Saint Mary's Cathedral", 'limerickstmarys', 'SaintMarysLimerick', 'Church of Ireland']
-].map(([name, slug, cam, kindOf]) => ({
-  id: slug, name, kindOf,
+  ['Carlow', 'Clonmore', 'clonmore-parish', '5bIzHfJT0f5LY2088467429277734780'],
+  ['Clare', 'Bodyke and Tuamgraney', 'bodyke-tuamgraney', 'bodyke'],
+  ['Clare', 'Lahinch Church', 'lahinch-church', '4Od0B4fRSZpOhx1j4238247299343793'],
+  ['Cork', 'Ballyclough', 'ballyclough', '768823797030789481609629'],
+  ['Cork', 'Carrigtwohill', 'carrigtwohill-parish-livestream', '421466722934158452998615'],
+  ['Cork', 'Glanworth', 'glanworth-parish', '444444887309568945693357'],
+  ['Dublin', 'Dollymount Clontarf', 'dollymount-live-stream', '081288048588356495693343'],
+  ['Dublin', "St Audoen's Church", 'st-audoens-church', 'fSjwXVz2TXLP11741862886314'],
+  ['Fermanagh', 'Kinawley Church', 'kinawley', '6lHZcu7k3qF722438903847406'],
+  ['Galway', 'Clontuskert', 'clontuskert-parish', 'Clontuskert'],
+  ['Galway', "St Mary's, Claddagh", 'st-marys-claddagh', '1aLpSZQs8ANpvorK10789539797381327'],
+  ['Kerry', 'Lixnaw', 'lixnaw-parish-live-stream', '845831984376709893288751'],
+  ['Kildare', 'Carmelite Friary', 'carmelite-friary-church-kildare', '534266725004094726265384'],
+  ['Kilkenny', 'Clara', 'clara-parish-live-stream', '014129286289578101943044'],
+  ['Kilkenny', 'Crosspatrick', 'crosspatrick', '864372673930290787935479'],
+  ['Kilkenny', 'Galmoy', 'galmoy-parish-live-stream', '102239947378051083448594'],
+  ['Kilkenny', 'Johnstown', 'johnstown-parish-live-stream', '915513870637623269531021'],
+  ['Kilkenny', 'Muckalee', 'muckalee-parish-live-stream', '707550459274519371847390'],
+  ['Kilkenny', "St Patrick's, Urlingford", 'st-paricks-urlingford', 'EkFymh0m35nlhdoD12431474009672665'],
+  ['Kilkenny', 'Urlingford', 'urlingford-parish-stream', '765165357224957344372921'],
+  ['Limerick', 'Ballybricken', 'ballybricken', '032331731063932404551387'],
+  ['Limerick', 'Ballylanders', 'ballylanders', 'Ballylandersrtsp'],
+  ['Limerick', 'Banogue', 'banogueparish', '337693693773701577649809'],
+  ['Limerick', 'Caherconlish and Caherline', 'caherconlish-caherline-parish', '521918922528984795774646'],
+  ['Limerick', 'Cappamore', 'cappamore-parish', '455573199197787858786651'],
+  ['Limerick', 'Croom', 'croomparish', '290244756760824497677453'],
+  ['Limerick', 'Doon', 'doon-parish-live-stream', '596899265917699648735053'],
+  ['Limerick', 'Hospital and Herbertstown', 'hospitalherbertstown', 'hospital'],
+  ['Limerick', 'Kilbehenny and Anglesboro', 'kilbehennyanglesboro', '936306060900122220955473'],
+  ['Limerick', 'Kilmallock', 'kilmallock-parish', '201307229742514062043621'],
+  ['Limerick', 'Kilteely and Dromkeen', 'kilteely-dromkeen-parish', '168969757931601457816856'],
+  ['Limerick', 'Knockainey', 'knockainey-parish-live-stream', '915055914983732993912825'],
+  ['Limerick', 'Knocklong and Glenbrohane', 'knocklong-glenbrohane-parish-live-stream', '738770128437669500772677'],
+  ['Limerick', 'Lough Gur and Patrickswell', 'lough-gur-patrickswell', '077452678173024423388694'],
+  ['Limerick', 'Nicker', 'nicker-parish', '279628125100520621118750'],
+  ['Limerick', 'Queen of Peace', 'queen-of-peace', 'queenofpeace'],
+  ['Limerick', "Saint Mary's Cathedral", 'limerickstmarys', 'SaintMarysLimerick', 'Church of Ireland'],
+  ['Meath', 'Castletown Church Kilpatrick', 'castletown-church-kilpatrick', 'fd0lrJAMtQPsBBjA1694186929037'],
+  ['Offaly', 'Kilcolman', 'kilcolmanparish', '911548123088635992759248'],
+  ['Roscommon', 'Divine Word Donamon', 'divine-word-donamon', 'donamon'],
+  ['Roscommon', 'Strokestown', 'strokestown', '228887717852735125149097'],
+  ['Tipperary', 'Ballina Boher', 'ballina-boher-parish', '238839280518379041589599'],
+  ['Tipperary', 'Ballinahinch Killoscully', 'ballinahinch-killoscully-parish', '738421976226942647476161'],
+  ['Tipperary', 'Boherlahan and Dualla', 'boherlahan-dualla-parish', '821936049080182934510874'],
+  ['Tipperary', 'Borrisokane and Cois Deirge', 'borrisokaneparish', '216998204539364426227223'],
+  ['Tipperary', 'Borrisoleigh and Ileigh', 'borrisoleighparish', '669951813107367401452668'],
+  ['Tipperary', 'Cashel', 'cashel-parish-stream', '670751265381146519103894'],
+  ['Tipperary', 'Clerihan', 'clerihan-parish', 'clerihan'],
+  ['Tipperary', 'Clonoulty', 'clonoulty-parish-live-stream', '069312207354795268693786'],
+  ['Tipperary', 'Emly', 'emlyparish', '933888776543558719809366'],
+  ['Tipperary', 'Golden', 'goldenparish', '581887842961724932433786'],
+  ['Tipperary', 'Killenaule', 'killenaule-parish-live-stream', '371811669511231023406908'],
+  ['Tipperary', 'Loughmore', 'loughmore-parish', 'Loughmore'],
+  ['Tipperary', 'Moyglass', 'moyglass-parish-live-stream', 'g4dlR2cZjovmKqgu1690993454499'],
+  ['Tipperary', 'Moyne Templetuohy', 'moynetempletuohyparish', '555204558142291135369658'],
+  ['Tipperary', 'New Inn', 'newinnparish', '675058281355823001635224'],
+  ['Tipperary', 'Newport Birdhill and Toor', 'newportbirdhillandtoor', '514576370339022733958535'],
+  ['Tipperary', 'Pallottine College Thurles', 'pallottine-thurles', 'Pallottine'],
+  ['Tipperary', 'Roscrea', 'roscrea-parish-2', '251041866656461237495525'],
+  ['Tipperary', 'Rossmore', 'rossmore-parish-live-stream', '379277704481045365963802'],
+  ['Tipperary', 'Templemore Clonmore and Killea', 'templemoreparish', '161213645162281037654609'],
+  ['Tipperary', 'Thurles', 'thurles', '111127031526908528043959'],
+  ['Tipperary', 'Tipperary', 'tipperaryparish', '965725745582008565595409'],
+  ['Tipperary', 'Upperchurch Drombane', 'upperchurchdrombane-parish', '979130193570165702301970'],
+  ['Waterford', 'Kilmacow Church', 'kilmacow', '2oVxmY0z0zb7BZMU1715077227461'],
+  ['Westmeath', 'Mount Temple', 'mounttemple-parish', '941500716086421011084542'],
+  ['Wexford', 'Blackwater Church', 'blackwater-parish', '0t2OR3c2VmXP1hyL1715081053501'],
+  ['Wexford', 'Bride Street Church', 'bride-street-wexford', 'eggFr8s3cwrH1jqk1715075264247'],
+  ['Wexford', 'Cushinstown', 'cushinstown-parish', 'cushinstown'],
+  ['Wexford', 'Gorey Church', 'gorey-church', 'hFHK0RZQLPqVSN0I1715077642458'],
+  ['Wexford', 'Horeswood', 'horeswoodparish', 'wmyvHBuEcNLj1688735106084'],
+  ['Wexford', 'Kilmyshall Church', 'kilmyshall-church', 'Iym7PWciidOzJLdo1715077916626'],
+  ['Wexford', 'New Ross', 'new-ross-church', 'WYRv6gl2xJAAPbHd1715076819702'],
+  ['Wexford', 'Piercestown', 'piercestown-parish', 'qEKRTtR3j1IpLUyS1715080636194'],
+  ['Wexford', 'Rowe Street Church Wexford', 'rowe-street-wexford', '0h08RWX8qnp50TBg1715076103143'],
+  ['Wicklow', 'Aughrim', 'aughrim-parish', 'aughrim']
+].map(([county, name, slug, cam, kindOf]) => ({
+  id: slug, county, name, kindOf,
   kind: 'page',
   src: `https://churchcamlive.ie/live-stream-wss/index.html?id=${encodeURIComponent(cam)}&slug=${encodeURIComponent(slug)}`,
   // No forced line break: these are longer than Bruff's sign, so let them wrap to the screen
@@ -564,28 +637,47 @@ back.addEventListener('click', () => {
 });
 window.addEventListener('popstate', () => { if (current) closePlayer(); });
 
-// The "More churches" list: one big button each, opening that church here like Bruff
+// The churches around Ireland: one fold per county, A to Z, each with one big button per church.
+// Limerick, her own county, starts open.
 function buildParishes() {
   const list = document.getElementById('church-list');
-  for (const c of PARISHES) {
-    const li = document.createElement('li');
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.dataset.parish = c.id;
-    // Name and note in one span, so the button's › arrow stays at the far end
-    const label = document.createElement('span');
-    label.textContent = c.name;
-    if (c.kindOf) {
-      const k = document.createElement('span');
-      k.className = 'kind';
-      k.textContent = ` (${c.kindOf})`;
-      label.append(k);
+  const counties = [...new Set(PARISHES.map(c => c.county))].sort();
+  for (const county of counties) {
+    const fold = document.createElement('details');
+    fold.className = 'county';
+    fold.dataset.county = county;
+    fold.open = county === 'Limerick';
+    const churches = PARISHES.filter(c => c.county === county);
+    const head = document.createElement('summary');
+    head.textContent = county;
+    const n = document.createElement('span');
+    n.className = 'count';
+    n.textContent = churches.length === 1 ? ' (1 church)' : ` (${churches.length} churches)`;
+    head.append(n);
+    const ul = document.createElement('ul');
+    ul.className = 'church-list';
+    for (const c of churches) {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.parish = c.id;
+      // Name and note in one span, so the button's › arrow stays at the far end
+      const label = document.createElement('span');
+      label.textContent = c.name;
+      if (c.kindOf) {
+        const k = document.createElement('span');
+        k.className = 'kind';
+        k.textContent = ` (${c.kindOf})`;
+        label.append(k);
+      }
+      b.append(label);
+      b.setAttribute('aria-label', `Watch ${c.name}, County ${county}`);
+      b.addEventListener('click', () => watch(c));
+      li.append(b);
+      ul.append(li);
     }
-    b.append(label);
-    b.setAttribute('aria-label', `Watch ${c.name}`);
-    b.addEventListener('click', () => watch(c));
-    li.append(b);
-    list.append(li);
+    fold.append(head, ul);
+    list.append(fold);
   }
 }
 
