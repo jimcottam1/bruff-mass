@@ -467,6 +467,7 @@ function weeklyHours(schedules, now) {
   const dayList = days => {
     const order = days.map(d => (d + 6) % 7);   // Monday = 0
     const run = days.length >= 3 && order.every((d, i) => i === 0 || d === order[i - 1] + 1);
+    if (days.length === 7) return 'Every day';
     return run ? `${DAYS[days[0]]} to ${DAYS[days.at(-1)]}` : and(days.map(d => DAYS[d]));
   };
   return [...groups.values()]
@@ -564,28 +565,72 @@ const home = document.getElementById('home');
 const player = document.getElementById('player');
 const back = document.getElementById('back');
 
+function makeCard(c) {
+  const card = document.createElement('article');
+  card.className = 'church';
+  card.id = `church-${c.id}`;
+  card.innerHTML = '<h2></h2><p class="where"></p><p class="next" aria-live="polite"></p><p class="until"></p>' +
+    '<button class="watch" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>Watch Mass</button>' +
+    '<p class="hours"></p>';
+  card.querySelector('.watch').addEventListener('click', () => watch(c));
+  c.el = card;
+  fillCard(c);
+  return card;
+}
+
+function fillCard(c) {
+  c.el.querySelector('h2').textContent = c.name;
+  c.el.querySelector('.where').textContent = c.where;
+  c.el.querySelector('.hours').textContent = c.hours;
+  c.el.querySelector('.watch').setAttribute('aria-label', `Watch Mass from ${c.name}`);
+}
+
 function buildCards() {
   const box = document.getElementById('churches');
-  for (const c of CHURCHES) {
-    const card = document.createElement('article');
-    card.className = 'church';
-    card.id = `church-${c.id}`;
-    card.innerHTML = '<h2></h2><p class="where"></p><p class="next" aria-live="polite"></p><p class="until"></p>' +
-      '<button class="watch" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>Watch Mass</button>' +
-      '<p class="hours"></p>';
-    card.querySelector('h2').textContent = c.name;
-    card.querySelector('.where').textContent = c.where;
-    card.querySelector('.hours').textContent = c.hours;
-    const btn = card.querySelector('.watch');
-    btn.setAttribute('aria-label', `Watch Mass from ${c.name}`);
-    btn.addEventListener('click', () => watch(c));
-    c.el = card;
-    box.append(card);
+  for (const c of CHURCHES) box.append(makeCard(c));
+}
+
+// ---- Today's church: a fourth card, under St Mary's, with a different church from the list every day ----
+// Chosen from the churches with a Mass later today in their ChurchCamLive schedule, taking the next one
+// along from yesterday's, so it goes round them all. Kept on the phone, so it stays the same all day.
+const TODAY = { id: 'today', kind: 'page', name: '', where: '', hours: '' };
+function pickToday(now) {
+  if (TODAY.day === now.dayNum) return;
+  // Churches with a Mass still to come today; failing that (late in the evening), any with a Mass today
+  const massToday = (c, stillToCome) => {
+    const list = c.cam && schedules.get(c.cam);
+    return !c.kindOf && list && scheduleEvents(list, now).some(e => Math.floor(e.start / 1440) === now.dayNum &&
+      label(e, 'Mass') === 'Mass' && (!stillToCome || e.end > now.at));
+  };
+  let choices = PARISHES.filter(c => massToday(c, true));
+  if (!choices.length) choices = PARISHES.filter(c => massToday(c, false));
+  if (!choices.length) return;   // schedules not in yet (or nothing on anywhere today)
+  let kept = {};
+  try { kept = JSON.parse(localStorage.getItem('today')) || {}; } catch (e) {}
+  let pick = kept.day === now.dayNum && choices.find(c => c.id === kept.id);
+  if (!pick) {
+    // The next church along the list after the last one shown (any day before), or a start from the date
+    const last = PARISHES.findIndex(c => c.id === kept.id);
+    pick = last < 0 ? choices[now.dayNum % choices.length]
+      : choices.find(c => PARISHES.indexOf(c) > last) || choices[0];
+    try { localStorage.setItem('today', JSON.stringify({ day: now.dayNum, id: pick.id })); } catch (e) {}
+  }
+  TODAY.day = now.dayNum;
+  Object.assign(TODAY, {
+    parish: pick.id, name: pick.name, where: `Today's church, from County ${pick.county}`,
+    src: pick.src, sign: pick.sign, cam: pick.cam, word: pick.word, hours: ''
+  });
+  if (!TODAY.el) {
+    document.getElementById('churches').append(makeCard(TODAY));
+    CHURCHES.push(TODAY);
+  } else {
+    fillCard(TODAY);
   }
 }
 
 function update() {
   const now = clock();
+  pickToday(irishNow(now));
   for (const c of CHURCHES) {
     if (!c.el) continue;
     const s = status(now, c);

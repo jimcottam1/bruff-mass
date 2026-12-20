@@ -510,6 +510,64 @@ const listWhen = (p, id) => p.$eval(`[data-parish="${id}"]`, b => ({ when: b.que
   await p.close();
 }
 
+// ---------- Today's church: a fourth card that changes every day ----------
+{
+  const DOON_CAM = '596899265917699648735053';
+  const DOON_SCHEDULE = [entry('2026-01-05 19:30:00', '2026-01-05 20:30:00', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU')];
+  const feeds = { ...FEEDS, [DOON_CAM]: DOON_SCHEDULE };
+  const today = p => p.evaluate(() => {
+    const el = document.getElementById('church-today');
+    return el && { name: el.querySelector('h2').textContent, where: el.querySelector('.where').textContent, next: el.querySelector('.next').textContent,
+      hours: el.querySelector('.hours').textContent, order: [...document.querySelectorAll('.church h2')].map(h => h.textContent).join(' | ') };
+  });
+
+  // Tuesday 22 December: only Doon has a Mass today (Croom's are Monday, Wednesday, Friday...)
+  let p = await open('2026-12-22T09:00', { schedules: feeds });
+  await sleep(500);
+  let t = await today(p);
+  check("14a a fourth card under St Mary's: today's church, one with a Mass today", t && t.order === "Bruff | St John's Cathedral | St Mary's Church | Doon" && t.where === "Today's church, from County Limerick", JSON.stringify(t));
+  check('14b ...shown the same way as Bruff: next Mass and its weekly times', t && t.next === 'Next Mass: Today at 7:30 in the evening' && t.hours === 'Every day: 7:30 in the evening.', JSON.stringify(t));
+  await p.click('#church-today .watch');
+  await sleep(200);
+  const src = await p.$eval('#player iframe', f => f.src).catch(() => '');
+  check("14c ...and Watch Mass opens that church's stream", /id=596899265917699648735053&slug=doon-parish-live-stream$/.test(src), src);
+  await tapBack(p);
+
+  // Next day (Wednesday): Croom and Doon both have Mass, and it moves on from Doon to the next one along
+  await advance(p, 24 * 60);
+  t = await today(p);
+  const wed = t && t.name;
+  check('14d the next day it changes to another church', wed && wed !== 'Doon', JSON.stringify(t));
+  await advance(p, 24 * 60);   // Thursday: only Doon again
+  t = await today(p);
+  check('14e ...and again the day after', t && t.name === 'Doon', JSON.stringify(t));
+  await p.close();
+
+  // Nothing from ChurchCamLive (no signal, nothing kept): just the three cards, as before
+  p = await open('2026-12-22T09:00');
+  await sleep(300);
+  t = await today(p);
+  check("14f no schedules: no fourth card", t === null, JSON.stringify(t));
+  await p.close();
+
+  // Opened twice on the same day: the same church both times
+  p = await open('2026-12-23T09:00', { schedules: feeds });
+  await sleep(500);
+  const first = (await today(p)).name;
+  await p.reload({ waitUntil: 'domcontentloaded' });
+  await sleep(500);
+  const second = (await today(p)).name;
+  check('14g opened again the same day: the same church', first === second, `${first} then ${second}`);
+  await p.close();
+
+  // Wednesday half past 12: Croom's 10 o'clock Mass (on till 12) is over, Doon's 7:30 is still to come, so Doon
+  p = await open('2026-12-23T12:30', { schedules: feeds });
+  await sleep(500);
+  t = await today(p);
+  check('14h it picks a church whose Mass today is still to come', t && t.name === 'Doon', JSON.stringify(t));
+  await p.close();
+}
+
 await browser.close();
 const width = Math.max(...results.map(r => r.name.length));
 for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(width)}  ${r.ok && !/off air|plain message/.test(r.name) ? '' : r.detail}`);
