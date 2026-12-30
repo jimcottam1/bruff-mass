@@ -769,12 +769,15 @@ function placeTapSign() {
 }
 
 /** Full screen, then turn the picture sideways (Android) so the video is as big as it can be. */
+// Test switches for tracking down a phone problem; the page works as normal without them:
+// ?full=0 no full screen and no turning sideways; ?turn=0 full screen but stays upright; ?trim=0 keep ChurchCamLive's menu bar
+const SWITCH = new URLSearchParams(location.search);
 function goFullScreen() {
   const request = player.requestFullscreen || player.webkitRequestFullscreen;
-  if (!request) return;
+  if (!request || SWITCH.get('full') === '0') return;
   try {
     Promise.resolve(request.call(player))
-      .then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape'))
+      .then(() => SWITCH.get('turn') !== '0' && screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape'))
       .catch(() => {});   // phone said no: the video still fills the screen upright
   } catch (e) {}
 }
@@ -798,7 +801,7 @@ function watch(c) {
     f.title = `Mass from ${c.name}`;
     f.allow = 'autoplay; fullscreen; picture-in-picture; encrypted-media';
     f.allowFullscreen = true;
-    f.className = 'trim-top';
+    if (SWITCH.get('trim') !== '0') f.className = 'trim-top';
     current.el = f;
     player.prepend(f);
     // When nothing's on, say when the next Mass is, so she knows when to come back
