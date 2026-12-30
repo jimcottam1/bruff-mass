@@ -22,7 +22,7 @@ async function open(when, { size = { width: 412, height: 860 }, realFeeds = fals
   await page.setViewport({ ...size, isMobile: true, hasTouch: true });
   await page.emulateTimezone('Europe/Dublin');
   await page.setRequestInterception(true);
-  const blocked = realFeeds ? /churchcamlive|churchservices\.tv|fonts\.g/ : /churchcamlive|churchservices|wowza|fonts\.g/;
+  const blocked = realFeeds ? /churchcamlive|churchservices\.tv|fonts\.g/ : /churchcamlive|churchservices|wowza|starsystems|fonts\.g/;
   // ChurchCamLive schedules: `schedules` = { cameraId: [entries] } served as their API would; any other is offline
   page.on('request', r => {
     const m = /bunny\.run\/api\/v3\/streams\/([^/]+)\/schedules\.json/.exec(r.url());
@@ -77,6 +77,7 @@ async function advance(page, minutes) { await page.evaluate(m => { window.__skip
 async function background(page) { await page.evaluate(() => { window.__hidden = true; document.dispatchEvent(new Event('visibilitychange')); }); }
 async function foreground(page) { await page.evaluate(() => { window.__hidden = false; document.dispatchEvent(new Event('visibilitychange')); }); }
 async function tapWatch(page, id) { await page.click(`#church-${id} .watch`); await sleep(150); }
+async function tapCroom(page) { await page.$eval('[data-parish="croomparish"]', b => b.scrollIntoView({ block: 'center' })); await page.click('[data-parish="croomparish"]'); await sleep(150); }
 async function tapBack(page) { await page.click('#back'); await sleep(300); }
 async function phoneBack(page) { await page.goBack({ timeout: 3000 }).catch(() => null); await sleep(300); }
 
@@ -133,15 +134,15 @@ const MON = '2026-11-09';  // Monday: Mass at 10:00 in all three; St John's also
   const p = await open(`${MON}T10:05`);
   await tapWatch(p, 'bruff');
   let s = await state(p);
-  check('3a tap Watch Mass on Bruff: Bruff player fills the screen with Back button', s.screen === 'player' && s.showing === 'page' && s.backButton, JSON.stringify(s));
-  const src = await p.$eval('#player iframe', f => f.src);
-  check('3b ...it is the Bruff stream', /slug=bruffparishwebcam/.test(src), src);
+  check("3a tap Watch Mass on Bruff: its video fills the screen with Back button (played directly, not in ChurchCamLive's player)", s.screen === 'player' && (s.showing === 'video' || s.showing === 'message') && s.backButton, JSON.stringify(s));
+  const src = await p.evaluate(() => CHURCHES.find(c => c.id === 'bruff').src);
+  check("3b ...it is Bruff's own feed", src === 'https://cdn.starsystems.ie/LiveApp/streams/x29PisZgApVSvxdC4220284433047508.m3u8', src);
   await advance(p, 90);
   s = await state(p);
-  check('3c Mass ends while watching: video is not taken away', s.screen === 'player' && s.showing === 'page');
+  check('3c Mass ends while watching: video is not taken away', s.screen === 'player');
   await background(p); await foreground(p);
   s = await state(p);
-  check('3d switch apps and back: still watching', s.screen === 'player' && s.showing === 'page');
+  check('3d switch apps and back: still watching', s.screen === 'player');
   await tapBack(p);
   s = await state(p);
   check('3e on-screen Back: list again, video stopped, cards up to date', s.screen === 'list' && s.showing === 'none' && s.bruff.next === 'Next Mass: Wednesday at 10 in the morning', JSON.stringify(s));
@@ -162,11 +163,26 @@ const MON = '2026-11-09';  // Monday: Mass at 10:00 in all three; St John's also
   const p = await open(`${MON}T14:00`);
   await tapWatch(p, 'bruff');
   const s = await state(p);
-  check('5  Watch Mass works when no Mass is on too (funerals etc.)', s.screen === 'player' && s.showing === 'page');
+  check('5  Watch Mass works when no Mass is on too (funerals etc.)', s.screen === 'player' && s.showing !== 'none');
   await p.close();
 }
 
 // ---------- Watching the Limerick churches, with the real feeds ----------
+{
+  const p = await open(`${MON}T10:05`, { realFeeds: true });
+  await tapWatch(p, 'bruff');
+  let v = null, s;
+  for (let i = 0; i < 20; i++) {
+    await sleep(1000);
+    s = await state(p);
+    if (s.showing === 'message') break;
+    v = await p.evaluate(() => { const v = document.querySelector('#player video'); return v ? { t: v.currentTime, paused: v.paused, muted: v.muted } : null; });
+    if (v && v.t > 1) break;
+  }
+  if (s.showing === 'message') check("6f Bruff's feed (camera off now): plain message", /Bruff isn't showing anything at the moment/.test(s.message), s.message);
+  else check("6f Bruff's own feed plays by itself, with sound, from one tap", v && v.t > 1 && !v.paused && !v.muted, JSON.stringify(v));
+  await p.close();
+}
 {
   const p = await open(`${MON}T10:05`, { realFeeds: true });
   await tapWatch(p, 'stjohns');
@@ -287,7 +303,7 @@ for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its s
     const p = await open(`${MON}T10:05`, { size });
     await tapWatch(p, id);
     const box = await p.$eval('#player iframe, #player video, #player .message', f => { const r = f.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; });
-    const bar = id === 'bruff' ? 57 : 0;   // Bruff's menu bar sits above the top edge, out of sight
+    const bar = 0;
     check(`10 ${id} fills the screen, phone ${name}`, box[0] === 0 && box[1] === -bar && box[2] === size.width && box[3] === size.height + bar, box.join(','));
     await p.close();
   }
@@ -322,11 +338,11 @@ for (const id of ['bruff', 'stjohns']) {
   await p.close();
 }
 
-// ---------- "Tap the play button" sign on Bruff ----------
+// ---------- "Tap the play button" sign on churches in ChurchCamLive's player (Croom) ----------
 for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its side', { width: 860, height: 412 }], ['small, on its side', { width: 760, height: 360 }]]) {
   const p = await open(`${MON}T10:05`, { size });
-  await tapWatch(p, 'bruff');
-  // Bruff's play button: middle of a 16:9 picture as wide as the screen, starting at the top; about 90 x 50 px
+  await tapCroom(p);
+  // The play button: middle of a 16:9 picture as wide as the screen, starting at the top; about 90 x 50 px
   const play = { x: size.width / 2, y: Math.min(size.width * 9 / 32, size.height - 40), halfW: 45, halfH: 25 };
   const sign = await p.evaluate((play) => {
     const s = document.getElementById('tap-sign');
@@ -336,21 +352,21 @@ for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its s
     const overlaps = !(r.right < play.x - play.halfW || r.left > play.x + play.halfW || r.bottom < play.y - play.halfH || r.top > play.y + play.halfH);
     return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, text: s.textContent, overlaps, playTapGoesTo: hit && hit.tagName, side: s.classList.contains('beside') };
   }, play);
-  check(`12a Bruff (${name}): sign says tap the play button`, sign && /Tap the play button/.test(sign.text), JSON.stringify(sign));
-  check(`12b Bruff (${name}): sign is fully on screen and doesn't cover the play button`, sign && !sign.overlaps && sign.top >= 0 && sign.bottom <= size.height && sign.left >= 0 && sign.right <= size.width, JSON.stringify(sign));
-  check(`12c Bruff (${name}): a tap on the play button reaches the player`, sign && sign.playTapGoesTo === 'IFRAME', sign && sign.playTapGoesTo);
+  check(`12a Croom (${name}): sign says when Mass is on, tap the play button`, sign && /a play button shows here\. Tap it/.test(sign.text), JSON.stringify(sign));
+  check(`12b Croom (${name}): sign is fully on screen and doesn't cover the play button`, sign && !sign.overlaps && sign.top >= 0 && sign.bottom <= size.height && sign.left >= 0 && sign.right <= size.width, JSON.stringify(sign));
+  check(`12c Croom (${name}): a tap on the play button reaches the player`, sign && sign.playTapGoesTo === 'IFRAME', sign && sign.playTapGoesTo);
   const bar = await p.$eval('#player iframe', f => f.getBoundingClientRect().top);
-  check(`12g Bruff (${name}): ChurchCamLive's menu bar is out of sight`, bar === -57, `iframe top ${bar}`);
+  check(`12g Croom (${name}): ChurchCamLive's menu bar is out of sight`, bar === -57, `iframe top ${bar}`);
   await p.mouse.click(play.x, play.y);
   await sleep(300);
   const after = await p.evaluate(() => !!document.getElementById('tap-sign'));
-  check(`12d Bruff (${name}): sign goes once she taps the picture`, after === false, `still there: ${after}`);
+  check(`12d Croom (${name}): sign goes once she taps the picture`, after === false, `still there: ${after}`);
   await p.close();
 }
 // After 10 seconds the sign shrinks to just the arrow, right under the play button (between the two columns of
 // Mass times on the picture); after 2 minutes it goes
 for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its side', { width: 860, height: 412 }], ['small, on its side', { width: 760, height: 360 }]]) {
-  for (const [who, how] of [['Bruff', p => tapWatch(p, 'bruff')], ['Croom', async p => { await p.$eval('[data-parish="croomparish"]', b => b.scrollIntoView({ block: 'center' })); await p.click('[data-parish="croomparish"]'); }]]) {
+  for (const [who, how] of [['Croom', tapCroom]]) {
     const p = await open(`${MON}T10:05`, { size, heldTimers: true });
     await how(p);
     await sleep(100);
@@ -397,15 +413,19 @@ for (const [name, size] of [['upright', { width: 412, height: 860 }], ['on its s
 }
 {
   const p = await open(`${MON}T10:05`);
-  await tapWatch(p, 'bruff');
+  await tapCroom(p);
   await tapBack(p);
   await tapWatch(p, 'stjohns');
   const s = await p.evaluate(() => !!document.getElementById('tap-sign'));
-  check("12e no sign on St John's (it plays by itself), even after watching Bruff", s === false);
+  check("12e no sign on St John's (it plays by itself), even after watching Croom", s === false);
   await tapBack(p);
   await tapWatch(p, 'bruff');
+  const bruff = await p.evaluate(() => !!document.getElementById('tap-sign'));
+  check('12l no sign on Bruff either: it plays by itself now', bruff === false);
+  await tapBack(p);
+  await tapCroom(p);
   const again = await p.evaluate(() => document.querySelectorAll('#tap-sign').length);
-  check('12f the sign comes back (once) the next time she opens Bruff', again === 1, `${again} signs`);
+  check('12f the sign comes back (once) the next time she opens Croom', again === 1, `${again} signs`);
   await p.close();
 }
 

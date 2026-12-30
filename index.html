@@ -223,9 +223,10 @@ const CHURCHES = [
     id: 'bruff',
     name: 'Bruff',
     where: 'Church of Saints Peter and Paul',
-    kind: 'page',
-    src: 'https://churchcamlive.ie/live-stream-wss/index.html?id=x29PisZgApVSvxdC4220284433047508&slug=bruffparishwebcam',
-    hint: 'Tap the play button in the middle of the picture.',
+    // Played directly from ChurchCamLive's video feed, like St John's: inside their player, a live picture
+    // came up white on a Samsung phone (December 2026), though their own site played it fine
+    kind: 'video',
+    src: 'https://cdn.starsystems.ie/LiveApp/streams/x29PisZgApVSvxdC4220284433047508.m3u8',
     // Bruff's times come from its ChurchCamLive schedule (so Christmas and funerals show too);
     // hours and masses below are only used if that can't be fetched and no copy is kept on the phone.
     cam: 'x29PisZgApVSvxdC4220284433047508',
